@@ -7,7 +7,20 @@
   // Only the custom domain serves the pages.
   "workers_dev": false,
   "preview_urls": false,
-  "routes": [{ "pattern": "lab.brig.id", "custom_domain": true }],
+  "routes": [
+    { "pattern": "lab.brig.id", "custom_domain": true },
+    // Pull requests are published at pr-<number>.lab-preview.brig.id
+    // (.github/workflows/preview.yml). A name of its own, never lab.brig.id
+    // or brig.id: enabling Previews on a name makes every name below it a
+    // Preview's, for the Workers of the zone.
+    {
+      "pattern": "lab-preview.brig.id",
+      "custom_domain": true,
+      "enabled": false,
+      "previews_enabled": true,
+    },
+  ],
+  "previews": {},
   // Static files only: there is no Worker script, so nothing runs on the
   // server and nothing is logged or kept. Headers are in public/_headers.
   "assets": {

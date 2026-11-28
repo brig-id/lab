@@ -64,6 +64,11 @@ deployed by `.github/workflows/deploy.yml` when `main` changes. The headers of
 every page (Content Security Policy, `X-Robots-Tag`) are in
 [`public/_headers`](public/_headers).
 
+Each pull request is published too, at `https://pr-<number>.lab-preview.brig.id`
+(`.github/workflows/preview.yml`): the address is commented on the pull request,
+so that a page can be tried on a real phone before it is merged, and deleted
+when the pull request is closed.
+
 ## Licence
 
 [AGPL-3.0-or-later](LICENSE). The fonts in `public/fonts/` are Geist and Geist
