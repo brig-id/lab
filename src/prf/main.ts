@@ -27,6 +27,14 @@ import {
   unwrapDataKey,
   wrapDataKey,
 } from "./keys.ts";
+import {
+  formatRecoveryCode,
+  newRecoveryCode,
+  parseRecoveryCode,
+  RECOVERY_AAD,
+  recoveryProof,
+  recoveryWrappingKey,
+} from "./recovery.ts";
 import { formatResult, type Measurement } from "./result.ts";
 
 const PASSKEY_NAME = "brig·id lab test";
@@ -40,7 +48,22 @@ const state: {
   credentialId?: Bytes;
   /** The first PRF output seen, which later ones are compared with. */
   reference?: Bytes;
-  stored?: { wrapped: Bytes; sealed: Bytes; value: string };
+  /**
+   * What a server would store: the encrypted field, and the data key
+   * wrapped once per passkey and once for the recovery code.
+   */
+  stored?: {
+    wrapped: Bytes;
+    sealed: Bytes;
+    value: string;
+    second?: { credentialId: Bytes; wrapped: Bytes };
+    recovery?: Bytes;
+  };
+  /**
+   * The data key, as a signed-in session holds it: what wraps it for a new
+   * passkey or a new recovery code. Forgotten with the page.
+   */
+  session?: CryptoKey;
   m: Measurement;
 } = {
   salt: randomBytes(32),
@@ -203,6 +226,7 @@ async function create() {
   state.credentialId = bytesOf(credential.rawId);
   state.reference = prf.first;
   state.stored = undefined;
+  state.session = undefined;
   const name = authenticatorName(data?.aaguid);
   state.m.authenticator = {
     name,
@@ -237,6 +261,10 @@ async function create() {
   $("create-facts").hidden = false;
   $("get-facts").hidden = true;
   $("proto-facts").hidden = true;
+  $("more-facts").hidden = true;
+  $("code").textContent = "";
+  status("more-status", "");
+  setMore(false);
   status("create-status", "Created. Now sign in with it.");
   status("get-status", "");
   status("proto-status", "");
@@ -249,13 +277,15 @@ async function create() {
 // -- 2. get ------------------------------------------------------------------
 
 /** Signs in with the test passkey and returns its PRF output, if any. */
-async function signIn(): Promise<Bytes | undefined> {
-  if (!state.credentialId) throw new Error("create a test passkey first");
+async function signIn(
+  credentialId = state.credentialId,
+): Promise<Bytes | undefined> {
+  if (!credentialId) throw new Error("create a test passkey first");
   const assertion = await navigator.credentials.get({
     publicKey: {
       challenge: randomBytes(32),
       rpId: location.hostname,
-      allowCredentials: [{ type: "public-key", id: state.credentialId }],
+      allowCredentials: [{ type: "public-key", id: credentialId }],
       userVerification: "required",
       timeout: 120_000,
       extensions: {
@@ -323,18 +353,23 @@ async function encrypt() {
     const dataKey = await newDataKey();
     const wrapped = await wrapDataKey(dataKey, wrappingKey, state.credentialId);
     const sealed = await encryptField(dataKey, FIELD_NAME, value);
-    // The data key goes out of scope here: only what a server would store
-    // is kept.
+    // Only what a server would store is kept, and the key as a signed-in
+    // session holds it: reading the field back still needs a sign-in.
     state.stored = { wrapped, sealed, value };
+    state.session = dataKey;
     $("wrapped").textContent =
       `${toBase64url(wrapped)} (${wrapped.length} bytes)`;
     $("sealed").textContent = `${toBase64url(sealed)} (${sealed.length} bytes)`;
     $("opened").textContent = "not yet";
     $("proto-facts").hidden = false;
     $<HTMLButtonElement>("decrypt").disabled = false;
+    $("more-facts").hidden = true;
+    $("code").textContent = "";
+    status("more-status", "");
+    setMore(true);
     status(
       "proto-status",
-      "Encrypted. The data key is forgotten; sign in to read the field back.",
+      "Encrypted. Only the wrapped key is stored; sign in to read the field back.",
     );
   } catch (error) {
     status("proto-status", errorText(error), true);
@@ -374,9 +409,170 @@ async function decrypt() {
   }
 }
 
+// -- prototype: a second passkey and a recovery code -------------------------
+
+function setMore(enabled: boolean) {
+  $<HTMLButtonElement>("second").disabled = !enabled;
+  $<HTMLButtonElement>("second-decrypt").disabled = true;
+  $<HTMLButtonElement>("make-code").disabled = !enabled;
+  $<HTMLButtonElement>("recover").disabled = true;
+}
+
+function show(id: string, value: string) {
+  $(id).textContent = "";
+  const strong = document.createElement("strong");
+  strong.textContent = value;
+  $(id).append(
+    strong,
+    value === state.stored?.value ? " — the same as written" : " — different!",
+  );
+  $("more-facts").hidden = false;
+}
+
+/** A second test passkey, and its PRF output: at creation, or at a sign-in. */
+async function createSecond(): Promise<{ id: Bytes; output: Bytes }> {
+  const created = await navigator.credentials.create({
+    publicKey: {
+      rp: { id: location.hostname, name: "brig·id lab" },
+      user: {
+        id: randomBytes(16),
+        name: `${PASSKEY_NAME} 2`,
+        displayName: `${PASSKEY_NAME} 2`,
+      },
+      challenge: randomBytes(32),
+      pubKeyCredParams: [
+        { type: "public-key", alg: -8 },
+        { type: "public-key", alg: -7 },
+        { type: "public-key", alg: -257 },
+      ],
+      authenticatorSelection: {
+        residentKey: "required",
+        requireResidentKey: true,
+        userVerification: "required",
+      },
+      attestation: "none",
+      timeout: 120_000,
+      extensions: {
+        prf: { eval: { first: state.salt } },
+      } as AuthenticationExtensionsClientInputs,
+    },
+  });
+  if (!(created instanceof PublicKeyCredential))
+    throw new Error("no credential was returned");
+  const id = bytesOf(created.rawId);
+  // Where the output does not come at creation, a sign-in with the new
+  // passkey gives it, before it is enrolled.
+  const output =
+    readPrf(created.getClientExtensionResults()).first ?? (await signIn(id));
+  if (!output) throw new Error("the second passkey gave no PRF output");
+  return { id, output };
+}
+
+async function addSecond() {
+  if (!state.stored || !state.session) return;
+  status("more-status", "Waiting for your device…");
+  try {
+    const { id, output } = await createSecond();
+    const wrapped = await wrapDataKey(
+      state.session,
+      await keyWrappingKey(output),
+      id,
+    );
+    state.stored.second = { credentialId: id, wrapped };
+    $("second-wrapped").textContent = `${wrapped.length} bytes`;
+    $("more-facts").hidden = false;
+    $<HTMLButtonElement>("second-decrypt").disabled = false;
+    status(
+      "more-status",
+      "The data key is wrapped for the second passkey too. Sign in with it to read the field.",
+    );
+  } catch (error) {
+    status("more-status", errorText(error), true);
+  }
+}
+
+async function secondDecrypt() {
+  const second = state.stored?.second;
+  if (!state.stored || !second) return;
+  status("more-status", "Waiting for your device…");
+  try {
+    const output = await signIn(second.credentialId);
+    if (!output) throw new Error("the second passkey gave no PRF output");
+    const dataKey = await unwrapDataKey(
+      second.wrapped,
+      await keyWrappingKey(output),
+      second.credentialId,
+    );
+    show(
+      "second-opened",
+      await decryptField(dataKey, FIELD_NAME, state.stored.sealed),
+    );
+    status("more-status", "Read with the second passkey alone.");
+  } catch (error) {
+    status("more-status", errorText(error), true);
+  }
+}
+
+async function makeCode() {
+  if (!state.stored || !state.session) return;
+  try {
+    const code = newRecoveryCode();
+    state.stored.recovery = await wrapDataKey(
+      state.session,
+      await recoveryWrappingKey(code),
+      RECOVERY_AAD,
+    );
+    const proof = await recoveryProof(code);
+    $("code").textContent = await formatRecoveryCode(code);
+    $("proof").textContent =
+      `${proof.length} bytes, fingerprint ${await fingerprint(proof)}`;
+    $("more-facts").hidden = false;
+    $<HTMLButtonElement>("recover").disabled = false;
+    status(
+      "more-status",
+      "A server would receive the recovery id and the proof, and store the wrapped key. Type the code below to recover.",
+    );
+  } catch (error) {
+    status("more-status", errorText(error), true);
+  }
+}
+
+async function recover() {
+  if (!state.stored?.recovery) return;
+  try {
+    const code = await parseRecoveryCode(
+      $<HTMLInputElement>("typed-code").value,
+    );
+    const dataKey = await unwrapDataKey(
+      state.stored.recovery,
+      await recoveryWrappingKey(code),
+      RECOVERY_AAD,
+    );
+    show(
+      "code-opened",
+      await decryptField(dataKey, FIELD_NAME, state.stored.sealed),
+    );
+    status("more-status", "Read with the recovery code alone, no passkey.");
+  } catch (error) {
+    $("code-opened").textContent = "failed";
+    $("more-facts").hidden = false;
+    status(
+      "more-status",
+      errorName(error) === "OperationError"
+        ? "Another code: it does not unwrap the data key."
+        : errorText(error),
+      true,
+    );
+  }
+}
+
 $("create").addEventListener("click", () => void create());
 $("get").addEventListener("click", () => void get());
 $("copy").addEventListener("click", () => void copy());
 $("encrypt").addEventListener("click", () => void encrypt());
 $("decrypt").addEventListener("click", () => void decrypt());
+$("second").addEventListener("click", () => void addSecond());
+$("second-decrypt").addEventListener("click", () => void secondDecrypt());
+$("make-code").addEventListener("click", () => void makeCode());
+$("recover").addEventListener("click", () => void recover());
 void detect();

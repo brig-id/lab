@@ -29,9 +29,14 @@ measurements of spec#22, for example:
 Its second part is the prototype of `security-model.md` §7, in memory: a random
 data key encrypts a field, and is wrapped with a key derived from the PRF output
 (HKDF-SHA-256, then AES-256-GCM); a second sign-in unwraps it and reads the field
-back. The formats are in [`src/prf/keys.ts`](src/prf/keys.ts).
+back. The same data key is then wrapped for a second test passkey (**brig·id lab
+test 2**) and for a recovery code made in the page. The code is split into a
+proof, which a server would receive, and a key that unwraps, which never leaves
+the page. Each copy reads the field back on its own. The formats are in
+[`src/prf/keys.ts`](src/prf/keys.ts) and
+[`src/prf/recovery.ts`](src/prf/recovery.ts).
 
-Delete the test passkey from your password manager afterwards.
+Delete the test passkeys from your password manager afterwards.
 
 | File                                         | What it holds                                                |
 | -------------------------------------------- | ------------------------------------------------------------ |
@@ -39,6 +44,7 @@ Delete the test passkey from your password manager afterwards.
 | [`src/prf/authdata.ts`](src/prf/authdata.ts) | Flags and AAGUID of the authenticator data                   |
 | [`src/prf/cbor.ts`](src/prf/cbor.ts)         | Just enough CBOR to read an attestation object               |
 | [`src/prf/keys.ts`](src/prf/keys.ts)         | Data key, key wrapping key, wrapped key and encrypted field  |
+| [`src/prf/recovery.ts`](src/prf/recovery.ts) | Recovery code made in the browser, its proof and its key     |
 | [`src/prf/device.ts`](src/prf/device.ts)     | System and browser, from the user agent and client hints     |
 
 ## Run it

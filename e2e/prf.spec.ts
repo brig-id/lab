@@ -105,3 +105,50 @@ test("a passkey without PRF says so", async ({ context, page }) => {
   );
   await expect(page.getByRole("button", { name: "Encrypt it" })).toBeDisabled();
 });
+
+test("the data key wrapped for a second passkey and a recovery code", async ({
+  context,
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.goto("/prf/");
+  await virtualAuthenticator(context, page, true);
+  await page.getByRole("button", { name: "Create a test passkey" }).click();
+  await expect(page.locator("#create-status")).toHaveText(
+    "Created. Now sign in with it.",
+  );
+  await page
+    .getByRole("button", { name: "Sign in with the test passkey" })
+    .click();
+  await expect(page.locator("#get-output")).toContainText("yes");
+  await page.getByLabel("A field to encrypt").fill("Katherine Johnson");
+  await page.getByRole("button", { name: "Encrypt it" }).click();
+
+  await page.getByRole("button", { name: "Add a second passkey" }).click();
+  await expect(page.locator("#second-wrapped")).toHaveText("61 bytes");
+  await page
+    .getByRole("button", { name: "Sign in with it and decrypt" })
+    .click();
+  await expect(page.locator("#second-opened")).toHaveText(
+    "Katherine Johnson — the same as written",
+  );
+
+  await page.getByRole("button", { name: "Make a recovery code" }).click();
+  const code = (await page.locator("#code").textContent()) ?? "";
+  expect(code).toMatch(/^([A-Z2-7]{4}-){9}[A-Z2-7]{4}$/);
+  await expect(page.locator("#proof")).toContainText("32 bytes");
+
+  // Another valid code does not unwrap it; the right one, typed loosely, does.
+  await page.getByLabel("Type the recovery code").fill("x");
+  await page.getByRole("button", { name: "Recover with the code" }).click();
+  await expect(page.locator("#more-status")).toContainText("40 characters");
+  await page
+    .getByLabel("Type the recovery code")
+    .fill(code.toLowerCase().replaceAll("-", " "));
+  await page.getByRole("button", { name: "Recover with the code" }).click();
+  await expect(page.locator("#code-opened")).toHaveText(
+    "Katherine Johnson — the same as written",
+  );
+  expect(errors).toEqual([]);
+});
