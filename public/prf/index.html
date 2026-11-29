@@ -28,7 +28,8 @@
           It creates a test passkey named <strong>brig·id lab test</strong>, for
           <span class="mono" id="rp">this site</span> only. Nothing is sent or
           kept: the page has no server, and forgets everything when it is
-          closed. Delete the test passkey from your password manager afterwards.
+          closed. Delete the test passkeys from your password manager
+          afterwards.
         </p>
       </section>
 
@@ -169,6 +170,69 @@
             <tr>
               <th scope="row">Decrypted</th>
               <td id="opened">not yet</td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+
+      <section class="card" aria-labelledby="more-title">
+        <h2 id="more-title">Prototype: a second passkey and a recovery code</h2>
+        <p class="quiet">
+          The same data key, wrapped once more for a second test passkey, and
+          once for a recovery code made in this page. The code is split: a
+          proof, which a server would receive to let you recover, and a key that
+          unwraps the data key, which never leaves the page. Each copy reads the
+          field back on its own.
+        </p>
+        <div class="actions">
+          <button class="button" type="button" id="second" disabled>
+            Add a second passkey
+          </button>
+          <button class="button" type="button" id="second-decrypt" disabled>
+            Sign in with it and decrypt
+          </button>
+        </div>
+        <div class="actions">
+          <button class="button" type="button" id="make-code" disabled>
+            Make a recovery code
+          </button>
+        </div>
+        <label class="field">
+          Type the recovery code
+          <input
+            id="typed-code"
+            type="text"
+            autocomplete="off"
+            spellcheck="false"
+          />
+        </label>
+        <div class="actions">
+          <button class="button" type="button" id="recover" disabled>
+            Recover with the code
+          </button>
+        </div>
+        <p class="status" id="more-status" role="status"></p>
+        <table class="facts" id="more-facts" hidden>
+          <tbody>
+            <tr>
+              <th scope="row">Wrapped for the second passkey</th>
+              <td id="second-wrapped">not yet</td>
+            </tr>
+            <tr>
+              <th scope="row">Decrypted with the second passkey</th>
+              <td id="second-opened">not yet</td>
+            </tr>
+            <tr>
+              <th scope="row">Recovery code</th>
+              <td class="mono" id="code"></td>
+            </tr>
+            <tr>
+              <th scope="row">Proof sent to the server</th>
+              <td id="proof">not yet</td>
+            </tr>
+            <tr>
+              <th scope="row">Decrypted with the code</th>
+              <td id="code-opened">not yet</td>
             </tr>
           </tbody>
         </table>

@@ -8,12 +8,17 @@
  *
  *   key wrapping key = HKDF-SHA-256(ikm = PRF output, salt = empty,
  *                                   info = WRAP_INFO) → AES-256-GCM
- *   wrapped data key = 0x00 ‖ iv (12) ‖ AES-GCM(raw data key, aad = credential id)
+ *   wrapped data key = 0x00 ‖ iv (12) ‖ AES-GCM(raw data key, aad = what it is bound to)
  *   encrypted field  = 0x00 ‖ iv (12) ‖ AES-GCM(UTF-8 value, aad = field name)
  *
- * The leading byte is a format version. Binding the wrapped key to the
- * credential id and a field to its name stops a server from swapping one
- * stored value for another without it failing to decrypt.
+ * The leading byte is a format version. A wrapped key is bound to the
+ * credential id of its passkey, or to `brigid-recovery` for the recovery
+ * code (recovery.ts); a field to its name. That stops a server from
+ * swapping one stored value for another without it failing to decrypt.
+ *
+ * One data key, several wrapped copies: one per passkey, one for the
+ * recovery code. Any of them gives the same data key back, and a session
+ * that holds it can wrap it for a new passkey or a new code.
  */
 import { type Bytes, concat, randomBytes } from "./bytes.ts";
 
@@ -52,31 +57,36 @@ export function newDataKey(): Promise<CryptoKey> {
 export async function wrapDataKey(
   dataKey: CryptoKey,
   wrappingKey: CryptoKey,
-  credentialId: Bytes,
+  boundTo: Bytes,
 ): Promise<Bytes> {
   const iv = randomBytes(IV);
   const wrapped = await crypto.subtle.wrapKey("raw", dataKey, wrappingKey, {
     name: "AES-GCM",
     iv,
-    additionalData: credentialId,
+    additionalData: boundTo,
   });
   return concat([VERSION], iv, new Uint8Array(wrapped));
 }
 
-/** The data key back, no longer extractable. Throws if anything differs. */
+/**
+ * The data key back. Throws if anything differs. Not extractable unless
+ * asked: a session that will wrap it for another passkey or a recovery
+ * code needs it extractable, one that only reads does not.
+ */
 export async function unwrapDataKey(
   wrapped: Bytes,
   wrappingKey: CryptoKey,
-  credentialId: Bytes,
+  boundTo: Bytes,
+  extractable = false,
 ): Promise<CryptoKey> {
   const [iv, body] = split(wrapped);
   return crypto.subtle.unwrapKey(
     "raw",
     body,
     wrappingKey,
-    { name: "AES-GCM", iv, additionalData: credentialId },
+    { name: "AES-GCM", iv, additionalData: boundTo },
     { name: "AES-GCM", length: 256 },
-    false,
+    extractable,
     ["encrypt", "decrypt"],
   );
 }
